@@ -16,6 +16,7 @@ const routes = [
       { path: 'projects/create', name: 'ProjectCreate', component: () => import('@/views/ProjectCreate.vue'), meta: { title: '新建品牌项目' } },
       { path: 'projects/:projectId', name: 'ProjectHome', component: () => import('@/views/ProjectHome.vue'), meta: { title: '品牌项目' } },
       { path: 'projects/:projectId/runs/:runId', name: 'AnalysisRun', component: () => import('@/views/AnalysisRun.vue'), meta: { title: '分析运行' } },
+      { path: 'cases/nio-reference', name: 'NioReferenceCase', component: () => import('@/views/CaseReport.vue'), meta: { title: '实际案例报告' } },
       {
         path: 'dashboard',
         name: 'Dashboard',

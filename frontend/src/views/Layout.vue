@@ -93,7 +93,7 @@ const drawerOpen = ref(false)
 const appStore = useAppStore()
 const route = useRoute()
 const activeProject = computed(() => appStore.activeProject)
-const isWorkbench = computed(() => route.path.startsWith('/projects'))
+const isWorkbench = computed(() => route.path.startsWith('/projects') || route.path.startsWith('/cases'))
 
 const workspaceNotice = computed(() => isWorkbench.value ? { title: '真实项目工作台', detail: '等待阶段不会生成结果', sync: '运行状态来自工作台 API' } : ({
   public_web_research: { title: '公开信源研究', detail: '事实、需求与竞品先于 AI 采样', sync: '研究基线已落库' },
@@ -104,6 +104,7 @@ const workspaceNotice = computed(() => isWorkbench.value ? { title: '真实项�
 
 const primaryNav = computed(() => [
   { path: '/projects', label: '品牌项目', icon: 'FolderOpened' },
+  { path: '/cases/nio-reference', label: '实际案例', icon: 'DocumentChecked' },
   { path: '/dashboard', label: '洞察总览', icon: 'DataAnalysis' },
   { path: '/workspace', label: '品牌工作区', icon: 'OfficeBuilding' },
   { path: '/prompts', label: '检索问题库', icon: 'ChatLineSquare', badge: activeProject.value?.prompt_count || null },

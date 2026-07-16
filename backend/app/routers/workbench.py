@@ -1,5 +1,6 @@
 import json
 from datetime import UTC
+from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy import func, select
@@ -34,6 +35,8 @@ STAGE_KEYS = (
     "opportunity_planning",
     "report_review",
 )
+PROJECT_ROOT = Path(__file__).resolve().parents[3]
+NIO_AUDIT_PATH = PROJECT_ROOT / "output" / "diagnostic" / "nio-end-to-end-geo-audit.json"
 
 
 def _stage_response(stage: AnalysisStage) -> StageResponse:
@@ -79,6 +82,43 @@ async def _project_or_404(db: AsyncSession, project_id: int) -> tuple[GEOProject
     if row is None:
         raise HTTPException(status_code=404, detail="品牌项目不存在")
     return row[0], row[1]
+
+
+@router.get("/cases/nio-reference")
+async def get_nio_reference_case():
+    if not NIO_AUDIT_PATH.exists():
+        raise HTTPException(status_code=404, detail="蔚来参考案例尚未导入")
+    payload = json.loads(NIO_AUDIT_PATH.read_text(encoding="utf-8"))
+    research = payload["research_foundation"]["snapshot"]
+    diagnostic = payload["diagnostic"]
+    summary = diagnostic["source_summary"]
+    return {
+        "slug": "nio-reference",
+        "brand_name": "蔚来",
+        "title": "蔚来端到端 GEO 公开案例审计",
+        "data_source": "reference_import",
+        "is_current_live_result": False,
+        "captured_at": max(item["captured_at"] for item in research["sources"]),
+        "provenance": payload["provenance"],
+        "metrics": {
+            "research_sources": len(research["sources"]),
+            "facts": len(research["facts"]),
+            "demand_signals": len(research["demand_signals"]),
+            "competitors": len(research["competitors"]),
+            "valid_samples": len(diagnostic["analyses"]),
+            "citation_occurrences": summary["citation_occurrence_count"],
+            "canonical_pages": summary["unique_url_count"],
+            "domains": summary["unique_domain_count"],
+            "claims": len(diagnostic["claims"]),
+            "pending_review_edges": len(diagnostic["assessments"]),
+        },
+        "completeness": {
+            "visible_snippets": len(diagnostic["source_documents"]),
+            "full_source_bodies": 0,
+            "claim_diagnosis": "preliminary",
+        },
+        "report_markdown": diagnostic["markdown"],
+    }
 
 
 @router.post("/projects", response_model=ProjectSummaryResponse, status_code=status.HTTP_201_CREATED)

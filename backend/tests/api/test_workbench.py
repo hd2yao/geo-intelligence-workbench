@@ -116,3 +116,18 @@ def test_platform_challenge_checkpoint_pauses_sampling_stage() -> None:
     assert response.json()["status"] == "waiting_for_user"
     assert response.json()["checkpoint"]["action"] == "resolve_platform_challenge"
     assert response.json()["request_id"] == "challenge-test"
+
+
+def test_reference_case_is_labeled_and_exposes_real_audit_progress() -> None:
+    with TestClient(app) as client:
+        response = client.get("/api/v1/workbench/cases/nio-reference")
+
+    assert response.status_code == 200
+    case = response.json()
+    assert case["data_source"] == "reference_import"
+    assert case["is_current_live_result"] is False
+    assert case["metrics"]["research_sources"] == 19
+    assert case["metrics"]["valid_samples"] == 20
+    assert case["metrics"]["claims"] == 775
+    assert case["completeness"]["full_source_bodies"] == 0
+    assert case["report_markdown"].startswith("# ")
