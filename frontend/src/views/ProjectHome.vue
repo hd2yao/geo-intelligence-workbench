@@ -18,9 +18,10 @@
       <div class="panel">
         <div class="section-head"><div><span class="eyebrow">VERSION HISTORY</span><h2>分析历史</h2></div><span>{{ project.runs.length }} 个版本</span></div>
         <div v-if="!project.runs.length" class="empty">尚无分析运行；等待状态不会生成虚假结果。</div>
-        <button v-for="run in project.runs" :key="run.id" class="run-row" @click="router.push(`/projects/${project.id}/runs/${run.id}`)">
-          <strong>v{{ run.version }} · {{ runLabels[run.run_type] }}</strong><span>{{ statusLabels[run.status] || run.status }}</span><time>{{ formatTime(run.created_at) }}</time>
-        </button>
+        <div v-for="run in project.runs" :key="run.id" class="run-row">
+          <button @click="router.push(`/projects/${project.id}/runs/${run.id}`)"><strong>v{{ run.version }} · {{ runLabels[run.run_type] }}</strong><span>{{ statusLabels[run.status] || run.status }}</span><time>{{ formatTime(run.created_at) }}</time></button>
+          <button v-if="run.parent_run_id" class="compare-link" @click="router.push(`/projects/${project.id}/compare/${run.parent_run_id}/${run.id}`)">比较父版本</button>
+        </div>
       </div>
     </template>
   </section>
@@ -43,5 +44,5 @@ onMounted(load)
 </script>
 
 <style scoped>
-.action-panel,.section-head,.run-row{display:flex;align-items:center;justify-content:space-between;gap:18px}.action-panel p,.section-head>span,.run-row span,.run-row time,.empty{color:var(--text-muted)}.actions{display:flex;gap:10px;flex-wrap:wrap}.run-row{width:100%;padding:16px 0;border:0;border-top:1px solid var(--border);background:transparent;text-align:left;cursor:pointer}.run-row strong{min-width:220px;color:var(--text)}.run-row time{margin-left:auto}.empty{padding:28px 0;text-align:center}.form-error{color:var(--red)}@media(max-width:640px){.action-panel,.section-head{align-items:flex-start;flex-direction:column}.actions,.actions button{width:100%}.run-row{display:grid;grid-template-columns:1fr auto}.run-row strong{min-width:0}.run-row time{grid-column:1/-1;margin:0}}
+.action-panel,.section-head{display:flex;align-items:center;justify-content:space-between;gap:18px}.action-panel p,.section-head>span,.run-row span,.run-row time,.empty{color:var(--text-muted)}.actions{display:flex;gap:10px;flex-wrap:wrap}.run-row{display:flex;align-items:center;gap:12px;width:100%;padding:12px 0;border-top:1px solid var(--border)}.run-row>button:first-child{display:grid;grid-template-columns:minmax(220px,1fr) auto auto;align-items:center;gap:18px;flex:1;padding:4px 0;border:0;background:transparent;text-align:left;cursor:pointer}.run-row strong{color:var(--text)}.compare-link{border:0;background:transparent;color:var(--teal);font-weight:650;cursor:pointer}.empty{padding:28px 0;text-align:center}.form-error{color:var(--red)}@media(max-width:640px){.action-panel,.section-head{align-items:flex-start;flex-direction:column}.actions,.actions button{width:100%}.run-row{align-items:flex-start;flex-direction:column}.run-row>button:first-child{width:100%;grid-template-columns:1fr auto}.run-row time{grid-column:1/-1;margin:0}}
 </style>

@@ -21,4 +21,9 @@ describe('workbenchApi', () => {
     workbenchApi.createRun(12, payload)
     expect(request.post).toHaveBeenCalledWith('/v1/workbench/projects/12/runs', payload)
   })
+
+  it('reads persisted evidence reuse decisions', () => {
+    workbenchApi.reuse(34)
+    expect(request.get).toHaveBeenCalledWith('/v1/workbench/runs/34/reuse')
+  })
 })

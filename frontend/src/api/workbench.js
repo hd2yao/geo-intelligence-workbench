@@ -7,5 +7,6 @@ export const workbenchApi = {
   project: projectId => request.get(`/v1/workbench/projects/${projectId}`),
   impactPreview: (projectId, payload) => request.post(`/v1/workbench/projects/${projectId}/runs/impact-preview`, payload),
   createRun: (projectId, payload) => request.post(`/v1/workbench/projects/${projectId}/runs`, payload),
+  reuse: runId => request.get(`/v1/workbench/runs/${runId}/reuse`),
   checkpoint: (runId, stageKey, payload) => request.post(`/v1/workbench/runs/${runId}/stages/${stageKey}/checkpoint`, payload)
 }

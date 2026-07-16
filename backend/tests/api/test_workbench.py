@@ -131,3 +131,85 @@ def test_reference_case_is_labeled_and_exposes_real_audit_progress() -> None:
     assert case["metrics"]["claims"] == 775
     assert case["completeness"]["full_source_bodies"] == 0
     assert case["report_markdown"].startswith("# ")
+
+
+def test_real_research_assets_advance_run_without_faking_sampling() -> None:
+    with TestClient(app) as client:
+        project = client.post(
+            "/api/v1/workbench/projects",
+            json={"brand_name": "蔚来", "website": "https://www.nio.cn/"},
+        ).json()
+        run = client.post(
+            f"/api/v1/workbench/projects/{project['id']}/runs",
+            json={"run_type": "reconnaissance"},
+        ).json()
+        assets = client.post("/api/v1/research-cases/nio/bootstrap").json()
+        response = client.post(
+            f"/api/v1/workbench/runs/{run['id']}/assets",
+            json={
+                "research_run_id": assets["research_run_id"],
+                "prompt_set_id": assets["prompt_set_id"],
+            },
+        )
+
+    assert response.status_code == 200
+    linked = response.json()
+    by_key = {stage["stage_key"]: stage for stage in linked["stages"]}
+    assert by_key["scope_confirmation"]["status"] == "completed"
+    assert by_key["public_research"]["status"] == "completed"
+    assert by_key["research_synthesis"]["status"] == "completed"
+    assert by_key["prompt_planning"]["status"] == "completed"
+    assert by_key["ai_sampling"]["status"] == "pending"
+    assert by_key["public_research"]["output_refs"] == [
+        f"research_run:{assets['research_run_id']}"
+    ]
+
+
+def test_incremental_run_persists_reused_and_invalidated_stage_decisions() -> None:
+    with TestClient(app) as client:
+        existing = client.get("/api/v1/workbench/projects").json()["items"]
+        project = next((item for item in existing if item["brand_name"] == "蔚来"), None)
+        if project is None:
+            project = client.post(
+                "/api/v1/workbench/projects",
+                json={"brand_name": "蔚来", "website": "https://www.nio.cn/"},
+            ).json()
+        parent = client.post(
+            f"/api/v1/workbench/projects/{project['id']}/runs",
+            json={
+                "run_type": "reconnaissance",
+                "input_snapshot": {"region": "中国大陆", "platforms": ["deepseek"]},
+            },
+        ).json()
+        assets = client.post("/api/v1/research-cases/nio/bootstrap").json()
+        link_response = client.post(
+            f"/api/v1/workbench/runs/{parent['id']}/assets",
+            json={
+                "research_run_id": assets["research_run_id"],
+                "prompt_set_id": assets["prompt_set_id"],
+            },
+        )
+        assert link_response.status_code == 200
+        child_response = client.post(
+            f"/api/v1/workbench/projects/{project['id']}/runs",
+            json={
+                "run_type": "incremental",
+                "parent_run_id": parent["id"],
+                "input_snapshot": {"platforms": ["doubao"]},
+            },
+        )
+        reuse_response = client.get(
+            f"/api/v1/workbench/runs/{child_response.json()['id']}/reuse"
+        )
+
+    assert child_response.status_code == 201
+    child = child_response.json()
+    assert child["input_snapshot"]["region"] == "中国大陆"
+    by_key = {stage["stage_key"]: stage for stage in child["stages"]}
+    assert by_key["public_research"]["status"] == "skipped"
+    assert by_key["public_research"]["output_refs"] == [
+        f"research_run:{assets['research_run_id']}"
+    ]
+    decisions = {item["evidence_key"]: item for item in reuse_response.json()["items"]}
+    assert decisions["public_research"]["decision"] == "reused"
+    assert decisions["ai_sampling"]["decision"] == "invalidated"

@@ -1,5 +1,5 @@
 import json
-from datetime import UTC
+from datetime import UTC, datetime
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
@@ -7,7 +7,8 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_db
-from app.models import AnalysisRun, AnalysisStage, Brand, GEOProject
+from app.models import AnalysisRun, AnalysisStage, Brand, EvidenceReuse, GEOProject
+from app.models.geo_v1 import ExperimentV1, InsightReportV1, PromptSetV1, ResearchRunV1
 from app.schemas.workbench import (
     AnalysisRunCreate,
     AnalysisRunResponse,
@@ -17,6 +18,7 @@ from app.schemas.workbench import (
     ProjectCreate,
     ProjectDetailResponse,
     ProjectSummaryResponse,
+    RunAssetLinkCreate,
     StageResponse,
 )
 from app.services.workbench.checkpoints import checkpoint_for_stage
@@ -48,6 +50,8 @@ def _stage_response(stage: AnalysisStage) -> StageResponse:
         progress=stage.progress,
         reason=stage.reason,
         request_id=stage.request_id,
+        input_refs=json.loads(stage.input_refs),
+        output_refs=json.loads(stage.output_refs),
     )
 
 
@@ -82,6 +86,28 @@ async def _project_or_404(db: AsyncSession, project_id: int) -> tuple[GEOProject
     if row is None:
         raise HTTPException(status_code=404, detail="品牌项目不存在")
     return row[0], row[1]
+
+
+async def _run_or_404(db: AsyncSession, run_id: int) -> AnalysisRun:
+    run = await db.get(AnalysisRun, run_id)
+    if run is None:
+        raise HTTPException(status_code=404, detail="分析运行不存在")
+    return run
+
+
+async def _stages_by_key(db: AsyncSession, run_id: int) -> dict[str, AnalysisStage]:
+    result = await db.execute(
+        select(AnalysisStage).where(AnalysisStage.analysis_run_id == run_id)
+    )
+    return {item.stage_key: item for item in result.scalars().all()}
+
+
+def _complete_stage(stage: AnalysisStage, output_refs: list[str]) -> None:
+    stage.status = "completed"
+    stage.progress = 100
+    stage.reason = None
+    stage.output_refs = json.dumps(output_refs, ensure_ascii=False)
+    stage.completed_at = datetime.now(UTC).replace(tzinfo=None)
 
 
 @router.get("/cases/nio-reference")
@@ -123,9 +149,23 @@ async def get_nio_reference_case():
 
 @router.post("/projects", response_model=ProjectSummaryResponse, status_code=status.HTTP_201_CREATED)
 async def create_project(data: ProjectCreate, db: AsyncSession = Depends(get_db)):
-    brand = Brand(name=data.brand_name, website=data.website, target_regions=data.region)
-    db.add(brand)
-    await db.flush()
+    brand = (
+        await db.execute(select(Brand).where(Brand.name == data.brand_name).order_by(Brand.id))
+    ).scalars().first()
+    if brand is None:
+        brand = Brand(name=data.brand_name, website=data.website, target_regions=data.region)
+        db.add(brand)
+        await db.flush()
+    else:
+        existing_project = (
+            await db.execute(select(GEOProject).where(GEOProject.brand_id == brand.id))
+        ).scalar_one_or_none()
+        if existing_project is not None:
+            raise HTTPException(status_code=409, detail="该品牌已经有工作台项目")
+        if data.website and not brand.website:
+            brand.website = data.website
+        if data.region and not brand.target_regions:
+            brand.target_regions = data.region
     project = GEOProject(
         brand_id=brand.id,
         default_region=data.region,
@@ -225,6 +265,68 @@ async def preview_incremental_impact(
     )
 
 
+@router.post("/runs/{run_id}/assets", response_model=AnalysisRunResponse)
+async def link_run_assets(
+    run_id: int,
+    data: RunAssetLinkCreate,
+    db: AsyncSession = Depends(get_db),
+):
+    run = await _run_or_404(db, run_id)
+    project, _ = await _project_or_404(db, run.project_id)
+    stages = await _stages_by_key(db, run.id)
+    sources = set(json.loads(run.data_sources))
+
+    if data.research_run_id is not None:
+        research = await db.get(ResearchRunV1, data.research_run_id)
+        if research is None or research.brand_id != project.brand_id:
+            raise HTTPException(status_code=422, detail="研究资产不属于当前项目品牌")
+        if research.status != "completed":
+            raise HTTPException(status_code=409, detail="研究资产尚未完成，不能推进阶段")
+        research.analysis_run_id = run.id
+        _complete_stage(stages["scope_confirmation"], [f"project:{project.id}"])
+        _complete_stage(stages["public_research"], [f"research_run:{research.id}"])
+        _complete_stage(stages["research_synthesis"], [f"research_run:{research.id}"])
+        sources.add("public_web_research")
+
+    if data.prompt_set_id is not None:
+        prompt_set = await db.get(PromptSetV1, data.prompt_set_id)
+        if prompt_set is None or prompt_set.brand_id != project.brand_id:
+            raise HTTPException(status_code=422, detail="Prompt 资产不属于当前项目品牌")
+        prompt_set.analysis_run_id = run.id
+        _complete_stage(stages["prompt_planning"], [f"prompt_set:{prompt_set.id}"])
+
+    if data.experiment_id is not None:
+        experiment = await db.get(ExperimentV1, data.experiment_id)
+        if experiment is None or experiment.brand_id != project.brand_id:
+            raise HTTPException(status_code=422, detail="采样资产不属于当前项目品牌")
+        if experiment.valid_samples <= 0:
+            raise HTTPException(status_code=409, detail="采样资产没有有效样本，不能推进阶段")
+        experiment.analysis_run_id = run.id
+        sampling = stages["ai_sampling"]
+        sampling.status = "partial" if experiment.failed_samples else "completed"
+        sampling.progress = round(experiment.valid_samples / max(experiment.planned_samples, 1) * 100)
+        sampling.reason = "存在失败样本，未计入有效指标" if experiment.failed_samples else None
+        sampling.output_refs = json.dumps([f"experiment:{experiment.id}"], ensure_ascii=False)
+        sources.add(experiment.data_source)
+
+    if data.report_id is not None:
+        report = await db.get(InsightReportV1, data.report_id)
+        if report is None or report.brand_id != project.brand_id:
+            raise HTTPException(status_code=422, detail="报告资产不属于当前项目品牌")
+        report.analysis_run_id = run.id
+        _complete_stage(stages["diagnosis"], [f"insight_report:{report.id}"])
+        _complete_stage(stages["opportunity_planning"], [f"insight_report:{report.id}"])
+
+    run.data_sources = json.dumps(sorted(sources), ensure_ascii=False)
+    run.status = "running"
+    run.started_at = run.started_at or datetime.now(UTC).replace(tzinfo=None)
+    next_stage = next((item for item in sorted(stages.values(), key=lambda item: item.position) if item.status == "pending"), None)
+    run.current_stage = next_stage.stage_key if next_stage else None
+    await db.commit()
+    await db.refresh(run)
+    return await _run_response(db, run)
+
+
 @router.post(
     "/projects/{project_id}/runs",
     response_model=AnalysisRunResponse,
@@ -234,6 +336,7 @@ async def create_run(project_id: int, data: AnalysisRunCreate, db: AsyncSession 
     await _project_or_404(db, project_id)
     if data.run_type == "incremental" and data.parent_run_id is None:
         raise HTTPException(status_code=422, detail="增量运行必须指定父运行")
+    parent = None
     if data.parent_run_id is not None:
         parent = await db.get(AnalysisRun, data.parent_run_id)
         if parent is None or parent.project_id != project_id:
@@ -242,28 +345,89 @@ async def create_run(project_id: int, data: AnalysisRunCreate, db: AsyncSession 
         select(func.coalesce(func.max(AnalysisRun.version), 0)).where(AnalysisRun.project_id == project_id)
     )
     version = int(version_result.scalar_one()) + 1
+    input_snapshot = json.loads(parent.input_snapshot) if parent else {}
+    input_snapshot.update(data.input_snapshot)
     run = AnalysisRun(
         project_id=project_id,
         parent_run_id=data.parent_run_id,
         version=version,
         run_type=data.run_type,
-        input_snapshot=json.dumps(data.input_snapshot, ensure_ascii=False),
-        data_sources=json.dumps(["live_web_research"], ensure_ascii=False),
+        input_snapshot=json.dumps(input_snapshot, ensure_ascii=False),
+        data_sources=parent.data_sources if parent else json.dumps(["live_web_research"], ensure_ascii=False),
     )
     db.add(run)
     await db.flush()
+    child_stages: dict[str, AnalysisStage] = {}
     for position, stage_key in enumerate(STAGE_KEYS, start=1):
-        db.add(
-            AnalysisStage(
+        stage = AnalysisStage(
                 analysis_run_id=run.id,
                 stage_key=stage_key,
                 position=position,
                 idempotency_key=f"run:{run.id}:stage:{stage_key}",
-            )
         )
+        db.add(stage)
+        child_stages[stage_key] = stage
+    if data.run_type == "incremental" and parent is not None:
+        parent_stages = await _stages_by_key(db, parent.id)
+        impact = analyze_incremental_impact(json.loads(parent.input_snapshot), input_snapshot)
+        affected = set(impact.affected_stages)
+        reason = "；".join(impact.reasons) or "输入未变化"
+        for stage_key in STAGE_KEYS:
+            parent_stage = parent_stages[stage_key]
+            child_stage = child_stages[stage_key]
+            if stage_key in affected:
+                decision = "invalidated"
+                decision_reason = reason
+            elif parent_stage.status in {"completed", "skipped"}:
+                decision = "reused"
+                decision_reason = f"{stage_key} 的输入未受本次配置变化影响"
+                child_stage.status = "skipped"
+                child_stage.progress = 100
+                child_stage.reason = "reused_from_parent"
+                child_stage.input_refs = parent_stage.input_refs
+                child_stage.output_refs = parent_stage.output_refs
+                child_stage.completed_at = datetime.now(UTC).replace(tzinfo=None)
+            else:
+                decision = "unavailable"
+                decision_reason = f"父版本 {stage_key} 没有可复用的完成资产"
+            db.add(
+                EvidenceReuse(
+                    analysis_run_id=run.id,
+                    source_run_id=parent.id,
+                    evidence_type="stage",
+                    evidence_key=stage_key,
+                    decision=decision,
+                    reason=decision_reason,
+                )
+            )
     await db.commit()
     await db.refresh(run)
     return await _run_response(db, run)
+
+
+@router.get("/runs/{run_id}/reuse")
+async def get_run_reuse(run_id: int, db: AsyncSession = Depends(get_db)):
+    await _run_or_404(db, run_id)
+    result = await db.execute(
+        select(EvidenceReuse)
+        .where(EvidenceReuse.analysis_run_id == run_id)
+        .order_by(EvidenceReuse.id)
+    )
+    return {
+        "items": [
+            {
+                "evidence_type": item.evidence_type,
+                "evidence_key": item.evidence_key,
+                "decision": item.decision,
+                "reason": item.reason,
+                "source_run_id": item.source_run_id,
+                "freshness_checked_at": item.freshness_checked_at.replace(tzinfo=UTC)
+                if item.freshness_checked_at.tzinfo is None
+                else item.freshness_checked_at,
+            }
+            for item in result.scalars().all()
+        ]
+    }
 
 
 @router.post("/runs/{run_id}/stages/{stage_key}/checkpoint")

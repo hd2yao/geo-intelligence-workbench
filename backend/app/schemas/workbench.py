@@ -49,6 +49,23 @@ class IncrementalImpactResponse(BaseModel):
     reasons: list[str]
 
 
+class RunAssetLinkCreate(BaseModel):
+    research_run_id: int | None = Field(default=None, gt=0)
+    prompt_set_id: int | None = Field(default=None, gt=0)
+    experiment_id: int | None = Field(default=None, gt=0)
+    report_id: int | None = Field(default=None, gt=0)
+
+    @field_validator("report_id")
+    @classmethod
+    def require_at_least_one_asset(cls, value: int | None, info):
+        values = info.data
+        if value is None and not any(
+            values.get(key) for key in ("research_run_id", "prompt_set_id", "experiment_id")
+        ):
+            raise ValueError("至少提供一个运行资产")
+        return value
+
+
 class CheckpointCreate(BaseModel):
     reason: Literal["challenge_required", "authorization_required", "review_required"]
 
@@ -61,6 +78,8 @@ class StageResponse(BaseModel):
     progress: int
     reason: str | None = None
     request_id: str | None = None
+    input_refs: list[str] = Field(default_factory=list)
+    output_refs: list[str] = Field(default_factory=list)
 
 
 class AnalysisRunResponse(BaseModel):
