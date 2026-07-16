@@ -765,7 +765,7 @@ async def list_experiments(
     experiments = (await db.execute(statement.order_by(ExperimentV1.id.desc()))).scalars().all()
     return {
         "items": [
-            {"id": item.id, "brand_id": item.brand_id, "name": item.name, "status": item.status, "data_source": item.data_source, "platforms": loads(item.platforms, []), "planned_samples": item.planned_samples, "valid_samples": item.valid_samples, "failed_samples": item.failed_samples, "repetitions": item.repetitions, "started_at": _iso(item.started_at), "completed_at": _iso(item.completed_at)}
+            {"id": item.id, "brand_id": item.brand_id, "name": item.name, "status": item.status, "data_source": item.data_source, "sample_role": item.sample_role, "platforms": loads(item.platforms, []), "planned_samples": item.planned_samples, "valid_samples": item.valid_samples, "failed_samples": item.failed_samples, "repetitions": item.repetitions, "started_at": _iso(item.started_at), "completed_at": _iso(item.completed_at)}
             for item in experiments
         ]
     }

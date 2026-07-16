@@ -293,6 +293,12 @@ def test_approved_real_report_completes_run_as_read_only_history() -> None:
             json={"experiment_id": assets["experiment_id"], "report_id": assets["report_id"]},
         )
         assert linked.status_code == 200
+        experiments = client.get(
+            f"/api/v1/experiments?brand_id={project['brand_id']}"
+        ).json()["items"]
+        assert next(item for item in experiments if item["id"] == assets["experiment_id"])[
+            "sample_role"
+        ] == "formal_baseline"
         response = client.post(
             f"/api/v1/workbench/runs/{run['id']}/review",
             json={"approved": True, "note": "已核对公开案例口径"},
@@ -303,3 +309,60 @@ def test_approved_real_report_completes_run_as_read_only_history() -> None:
     assert reviewed["status"] == "completed"
     assert reviewed["current_stage"] is None
     assert reviewed["stages"][-1]["status"] == "completed"
+    with TestClient(app) as client:
+        mutation = client.post(
+            f"/api/v1/workbench/runs/{reviewed['id']}/stages/ai_sampling/checkpoint",
+            json={"reason": "challenge_required"},
+        )
+    assert mutation.status_code == 409
+
+
+def test_arbitrary_live_research_import_is_partial_until_quality_gate_passes() -> None:
+    captured_at = "2026-07-16T10:00:00Z"
+    with TestClient(app) as client:
+        project = _create_project(client)
+        run = client.post(
+            f"/api/v1/workbench/projects/{project['id']}/runs",
+            json={"run_type": "reconnaissance"},
+        ).json()
+        response = client.post(
+            f"/api/v1/workbench/runs/{run['id']}/research-import",
+            json={
+                "name": "测试品牌实时摸底",
+                "version": f"live-{uuid4().hex[:8]}",
+                "acquisition_source": "live_web_research",
+                "sources": [
+                    {
+                        "source_key": "official-home",
+                        "source_type": "brand_website",
+                        "source_tier": "official",
+                        "url": "https://example.com",
+                        "title": "品牌官网",
+                        "publisher": "测试品牌",
+                        "status": "reachable",
+                        "evidence_excerpt": "官网公开说明该品牌提供测试产品。",
+                        "captured_at": captured_at,
+                    }
+                ],
+                "facts": [
+                    {
+                        "fact_key": "product-scope",
+                        "category": "product",
+                        "subject": "测试品牌",
+                        "predicate": "产品范围",
+                        "value": "测试产品",
+                        "source_ids": ["official-home"],
+                        "evidence_summary": "来自品牌官网公开页面。",
+                    }
+                ],
+            },
+        )
+
+    assert response.status_code == 200
+    imported = response.json()
+    assert imported["data_source"] == "live_web_research"
+    assert imported["research_gate"]["research_complete"] is False
+    by_key = {stage["stage_key"]: stage for stage in imported["run"]["stages"]}
+    assert by_key["public_research"]["status"] == "partial"
+    assert by_key["ai_sampling"]["status"] == "pending"
+    assert "live_web_research" in imported["run"]["data_sources"]

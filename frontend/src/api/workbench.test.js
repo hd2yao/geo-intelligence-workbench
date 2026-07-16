@@ -32,4 +32,10 @@ describe('workbenchApi', () => {
     workbenchApi.updateProject(12, payload)
     expect(request.patch).toHaveBeenCalledWith('/v1/workbench/projects/12', payload)
   })
+
+  it('imports a traceable research package into a run', () => {
+    const payload = { version: 'live-v1', acquisition_source: 'live_web_research' }
+    workbenchApi.importResearch(34, payload)
+    expect(request.post).toHaveBeenCalledWith('/v1/workbench/runs/34/research-import', payload)
+  })
 })

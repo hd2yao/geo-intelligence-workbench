@@ -8,7 +8,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_db
 from app.models import AnalysisRun, AnalysisStage, Brand, EvidenceReuse, GEOProject
-from app.models.geo_v1 import ExperimentV1, InsightReportV1, PlatformConnector, PromptSetV1, ResearchRunV1
+from app.models.geo_v1 import ExperimentV1, InsightReportV1, PlatformConnector, PromptItemV1, PromptSetV1, ResearchRunV1
+from app.core.contracts import BrandInput
 from app.schemas.workbench import (
     AnalysisRunCreate,
     AnalysisRunResponse,
@@ -20,6 +21,7 @@ from app.schemas.workbench import (
     ProjectSummaryResponse,
     ProjectUpdate,
     ReportReviewCreate,
+    ResearchSnapshotImport,
     RunAssetLinkCreate,
     StageResumeCreate,
     StageResponse,
@@ -28,6 +30,15 @@ from app.services.workbench.checkpoints import checkpoint_for_stage
 from app.services.workbench.impact_analysis import analyze_incremental_impact
 from app.services.workbench.reconnaissance import build_exploration_prompts, select_exploration_platform
 from app.services.geo_platforms import ensure_platform_catalog
+from app.services.geo_brand_research import (
+    CompetitorEvidenceSpec,
+    DemandSignalSpec,
+    ResearchFactSpec,
+    ResearchSnapshotSpec,
+    ResearchSourceSpec,
+    compute_research_gate,
+    persist_research_snapshot,
+)
 
 
 router = APIRouter(prefix="/api/v1/workbench", tags=["GEO 项目工作台"])
@@ -98,6 +109,11 @@ async def _run_or_404(db: AsyncSession, run_id: int) -> AnalysisRun:
     if run is None:
         raise HTTPException(status_code=404, detail="分析运行不存在")
     return run
+
+
+def _ensure_run_mutable(run: AnalysisRun) -> None:
+    if run.status == "completed":
+        raise HTTPException(status_code=409, detail="已完成运行为只读历史，请创建新版本")
 
 
 async def _stages_by_key(db: AsyncSession, run_id: int) -> dict[str, AnalysisStage]:
@@ -306,6 +322,7 @@ async def link_run_assets(
     db: AsyncSession = Depends(get_db),
 ):
     run = await _run_or_404(db, run_id)
+    _ensure_run_mutable(run)
     project, _ = await _project_or_404(db, run.project_id)
     stages = await _stages_by_key(db, run.id)
     sources = set(json.loads(run.data_sources))
@@ -314,13 +331,21 @@ async def link_run_assets(
         research = await db.get(ResearchRunV1, data.research_run_id)
         if research is None or research.brand_id != project.brand_id:
             raise HTTPException(status_code=422, detail="研究资产不属于当前项目品牌")
-        if research.status != "completed":
-            raise HTTPException(status_code=409, detail="研究资产尚未完成，不能推进阶段")
+        if research.status not in {"completed", "partial"}:
+            raise HTTPException(status_code=409, detail="研究资产尚未形成可审阅结果，不能推进阶段")
         research.analysis_run_id = run.id
         _complete_stage(stages["scope_confirmation"], [f"project:{project.id}"])
-        _complete_stage(stages["public_research"], [f"research_run:{research.id}"])
-        _complete_stage(stages["research_synthesis"], [f"research_run:{research.id}"])
-        sources.add("public_web_research")
+        if research.status == "completed":
+            _complete_stage(stages["public_research"], [f"research_run:{research.id}"])
+            _complete_stage(stages["research_synthesis"], [f"research_run:{research.id}"])
+        else:
+            for key in ("public_research", "research_synthesis"):
+                stages[key].status = "partial"
+                stages[key].progress = 50
+                stages[key].reason = "research_gate_not_met"
+                stages[key].output_refs = json.dumps([f"research_run:{research.id}"], ensure_ascii=False)
+        research_scope = json.loads(research.scope_json)
+        sources.add(research_scope.get("acquisition_source", "public_web_research"))
 
     if data.prompt_set_id is not None:
         prompt_set = await db.get(PromptSetV1, data.prompt_set_id)
@@ -336,6 +361,7 @@ async def link_run_assets(
         if experiment.valid_samples <= 0:
             raise HTTPException(status_code=409, detail="采样资产没有有效样本，不能推进阶段")
         experiment.analysis_run_id = run.id
+        experiment.sample_role = "exploration" if run.run_type == "reconnaissance" else "formal_baseline"
         sampling = stages["ai_sampling"]
         sampling.status = "partial" if experiment.failed_samples else "completed"
         sampling.progress = round(experiment.valid_samples / max(experiment.planned_samples, 1) * 100)
@@ -361,12 +387,127 @@ async def link_run_assets(
     return await _run_response(db, run)
 
 
+@router.post("/runs/{run_id}/research-import")
+async def import_run_research(
+    run_id: int,
+    data: ResearchSnapshotImport,
+    db: AsyncSession = Depends(get_db),
+):
+    run = await _run_or_404(db, run_id)
+    _ensure_run_mutable(run)
+    project, brand = await _project_or_404(db, run.project_id)
+    if not brand.website:
+        raise HTTPException(status_code=422, detail="导入真实研究前必须补充品牌官网以确认实体")
+    scope = {**data.scope, "acquisition_source": data.acquisition_source}
+    spec = ResearchSnapshotSpec(
+        name=data.name,
+        version=data.version,
+        brand_input=BrandInput(
+            name=brand.name,
+            aliases=json.loads(brand.aliases or "[]"),
+            website=brand.website,
+            market=project.default_region or brand.target_regions or "未指定市场",
+            language=project.default_language,
+            products=data.products,
+            personas=data.personas,
+            goals=data.goals,
+        ),
+        sources=tuple(
+            ResearchSourceSpec(
+                source_key=item.source_key,
+                source_type=item.source_type,
+                source_tier=item.source_tier,
+                url=item.url,
+                title=item.title,
+                publisher=item.publisher,
+                status=item.status,
+                evidence_excerpt=item.evidence_excerpt,
+                captured_at=item.captured_at.replace(tzinfo=None),
+            )
+            for item in data.sources
+        ),
+        facts=tuple(
+            ResearchFactSpec(
+                fact_key=item.fact_key,
+                category=item.category,
+                subject=item.subject,
+                predicate=item.predicate,
+                value=item.value,
+                source_ids=tuple(item.source_ids),
+                evidence_summary=item.evidence_summary,
+                status=item.status,
+                confidence=item.confidence,
+                valid_at=item.valid_at.replace(tzinfo=None) if item.valid_at else None,
+            )
+            for item in data.facts
+        ),
+        demand_signals=tuple(
+            DemandSignalSpec(
+                signal_key=item.signal_key,
+                channel=item.channel,
+                theme=item.theme,
+                user_language=item.user_language,
+                evidence_excerpt=item.evidence_excerpt,
+                source_key=item.source_key,
+                strength=item.strength,
+                status=item.status,
+            )
+            for item in data.demand_signals
+        ),
+        competitors=tuple(
+            CompetitorEvidenceSpec(
+                competitor_name=item.competitor_name,
+                origin=item.origin,
+                relationship=item.relationship,
+                review_status=item.review_status,
+                evidence_source_ids=tuple(item.evidence_source_ids),
+                rationale=item.rationale,
+            )
+            for item in data.competitors
+        ),
+        gaps=tuple(data.gaps),
+        scope=scope,
+    )
+    research, prompt_set, created = await persist_research_snapshot(db, brand, spec)
+    prompt_count = (
+        await db.execute(
+            select(func.count(PromptItemV1.id)).where(PromptItemV1.prompt_set_id == prompt_set.id)
+        )
+    ).scalar_one()
+    gate = compute_research_gate(
+        reachable_sources=sum(item.status == "reachable" for item in data.sources),
+        source_tiers={item.source_tier for item in data.sources if item.status == "reachable"},
+        approved_facts=sum(item.status == "approved" for item in data.facts),
+        confirmed_demand_signals=sum(item.status == "confirmed" for item in data.demand_signals),
+        confirmed_competitors=sum(item.review_status == "confirmed" for item in data.competitors),
+        candidate_prompts=prompt_count,
+        sourced_prompts=prompt_count,
+        prompt_set_status=prompt_set.status,
+    )
+    research.status = "completed" if gate["research_complete"] else "partial"
+    await db.commit()
+    linked_run = await link_run_assets(
+        run_id,
+        RunAssetLinkCreate(research_run_id=research.id, prompt_set_id=prompt_set.id),
+        db,
+    )
+    return {
+        "created": created,
+        "research_run_id": research.id,
+        "prompt_set_id": prompt_set.id,
+        "data_source": data.acquisition_source,
+        "research_gate": gate,
+        "run": linked_run,
+    }
+
+
 @router.post("/runs/{run_id}/prepare")
 async def prepare_reconnaissance_run(
     run_id: int,
     db: AsyncSession = Depends(get_db),
 ):
     run = await _run_or_404(db, run_id)
+    _ensure_run_mutable(run)
     project, brand = await _project_or_404(db, run.project_id)
     if run.run_type != "reconnaissance":
         raise HTTPException(status_code=409, detail="只有快速摸底运行可以执行引导式准备")
@@ -532,6 +673,8 @@ async def create_checkpoint(
     request: Request,
     db: AsyncSession = Depends(get_db),
 ):
+    run = await _run_or_404(db, run_id)
+    _ensure_run_mutable(run)
     result = await db.execute(
         select(AnalysisStage).where(
             AnalysisStage.analysis_run_id == run_id,
@@ -566,6 +709,8 @@ async def resume_stage(
     data: StageResumeCreate,
     db: AsyncSession = Depends(get_db),
 ):
+    run = await _run_or_404(db, run_id)
+    _ensure_run_mutable(run)
     result = await db.execute(
         select(AnalysisStage).where(
             AnalysisStage.analysis_run_id == run_id,
@@ -587,7 +732,6 @@ async def resume_stage(
     stage.status = "running"
     stage.reason = None
     stage.started_at = stage.started_at or datetime.now(UTC).replace(tzinfo=None)
-    run = await _run_or_404(db, run_id)
     run.status = "running"
     run.current_stage = stage.stage_key
     await db.commit()
@@ -601,6 +745,7 @@ async def review_run_report(
     db: AsyncSession = Depends(get_db),
 ):
     run = await _run_or_404(db, run_id)
+    _ensure_run_mutable(run)
     stages = await _stages_by_key(db, run_id)
     if stages["diagnosis"].status not in {"completed", "skipped"}:
         raise HTTPException(status_code=409, detail="诊断尚未完成，不能审核报告")

@@ -172,6 +172,7 @@ class ExperimentV1(Base):
     name: Mapped[str] = mapped_column(String(200), nullable=False)
     status: Mapped[str] = mapped_column(String(40), nullable=False)
     data_source: Mapped[str] = mapped_column(String(40), nullable=False)
+    sample_role: Mapped[str] = mapped_column(String(40), nullable=False, default="formal_baseline")
     platforms: Mapped[str] = mapped_column(Text, nullable=False, default="[]")
     planned_samples: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     valid_samples: Mapped[int] = mapped_column(Integer, nullable=False, default=0)

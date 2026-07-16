@@ -23,7 +23,9 @@ describe('ProjectHome', () => {
       ]
     })
     createRun.mockResolvedValue({ id: 35 })
-    const wrapper = mount(ProjectHome)
+    const wrapper = mount(ProjectHome, {
+      global: { stubs: { 'el-button': { template: '<button><slot /></button>' } } }
+    })
     await vi.waitFor(() => expect(wrapper.text()).toContain('v1'))
 
     await wrapper.get('[data-test="start-diagnostic"]').trigger('click')
