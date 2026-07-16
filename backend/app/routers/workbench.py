@@ -1,4 +1,5 @@
 import json
+from datetime import UTC
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy import func, select
@@ -10,12 +11,15 @@ from app.schemas.workbench import (
     AnalysisRunCreate,
     AnalysisRunResponse,
     CheckpointCreate,
+    IncrementalImpactPreview,
+    IncrementalImpactResponse,
     ProjectCreate,
     ProjectDetailResponse,
     ProjectSummaryResponse,
     StageResponse,
 )
 from app.services.workbench.checkpoints import checkpoint_for_stage
+from app.services.workbench.impact_analysis import analyze_incremental_impact
 
 
 router = APIRouter(prefix="/api/v1/workbench", tags=["GEO 项目工作台"])
@@ -60,7 +64,7 @@ async def _run_response(db: AsyncSession, run: AnalysisRun) -> AnalysisRunRespon
         current_stage=run.current_stage,
         input_snapshot=json.loads(run.input_snapshot),
         data_sources=json.loads(run.data_sources),
-        created_at=run.created_at,
+        created_at=run.created_at.replace(tzinfo=UTC) if run.created_at.tzinfo is None else run.created_at,
         stages=[_stage_response(item) for item in result.scalars().all()],
     )
 
@@ -155,6 +159,29 @@ async def get_project(project_id: int, db: AsyncSession = Depends(get_db)):
         data_source="live_web_research",
         latest_run=runs[0] if runs else None,
         runs=runs,
+    )
+
+
+@router.post(
+    "/projects/{project_id}/runs/impact-preview",
+    response_model=IncrementalImpactResponse,
+)
+async def preview_incremental_impact(
+    project_id: int,
+    data: IncrementalImpactPreview,
+    db: AsyncSession = Depends(get_db),
+):
+    await _project_or_404(db, project_id)
+    parent = await db.get(AnalysisRun, data.parent_run_id)
+    if parent is None or parent.project_id != project_id:
+        raise HTTPException(status_code=422, detail="父运行不属于当前项目")
+    impact = analyze_incremental_impact(json.loads(parent.input_snapshot), data.input_snapshot)
+    affected = list(impact.affected_stages)
+    reusable = [key for key in STAGE_KEYS if key not in affected]
+    return IncrementalImpactResponse(
+        affected_stages=affected,
+        reusable_stages=reusable,
+        reasons=list(impact.reasons),
     )
 
 

@@ -25,8 +25,6 @@ export const useAppStore = defineStore('app', () => {
     if (projects.value.length) return activeProject.value
     if (!initializePromise) {
       initializePromise = (async () => {
-        await geoApi.bootstrapDemo()
-        await geoApi.bootstrapNioResearch()
         const result = await geoApi.projects()
         projects.value = result.items
         if (!projects.value.some(item => item.brand_id === activeBrandId.value)) {

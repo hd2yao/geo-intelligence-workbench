@@ -38,6 +38,17 @@ class AnalysisRunCreate(BaseModel):
     input_snapshot: dict = Field(default_factory=dict)
 
 
+class IncrementalImpactPreview(BaseModel):
+    parent_run_id: int = Field(gt=0)
+    input_snapshot: dict = Field(default_factory=dict)
+
+
+class IncrementalImpactResponse(BaseModel):
+    affected_stages: list[str]
+    reusable_stages: list[str]
+    reasons: list[str]
+
+
 class CheckpointCreate(BaseModel):
     reason: Literal["challenge_required", "authorization_required", "review_required"]
 

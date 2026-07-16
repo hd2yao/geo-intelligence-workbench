@@ -40,20 +40,20 @@
           <el-icon><Menu /></el-icon>
         </button>
         <div class="breadcrumbs">
-          <span>{{ activeProject?.brand_name || '研究项目' }}</span><el-icon><ArrowRight /></el-icon><strong>{{ $route.meta.title }}</strong>
+          <span>{{ isWorkbench ? '品牌项目工作台' : activeProject?.brand_name || '研究项目' }}</span><el-icon><ArrowRight /></el-icon><strong>{{ $route.meta.title }}</strong>
         </div>
         <div class="header-actions">
-          <label class="project-switcher">
+          <label v-if="!isWorkbench" class="project-switcher">
             <span>当前项目</span>
             <select :value="activeProject?.brand_id || ''" aria-label="切换研究项目" @change="switchProject">
               <option v-for="project in appStore.projects" :key="project.brand_id" :value="project.brand_id">{{ project.brand_name }} · {{ project.platforms.length ? project.platforms.join(' / ') : project.data_source === 'public_web_research' ? '前置研究' : '未采样' }}</option>
             </select>
           </label>
-          <span class="sync-state"><span />{{ workspaceNotice.sync }}</span>
-          <el-button v-if="activeProject?.data_source === 'public_web_research'" class="header-button" @click="$router.push('/prompts')">
+          <span class="sync-state"><span />{{ isWorkbench ? '运行状态来自工作台 API' : workspaceNotice.sync }}</span>
+          <el-button v-if="!isWorkbench && activeProject?.data_source === 'public_web_research'" class="header-button" @click="$router.push('/prompts')">
             <el-icon><View /></el-icon>审查问题基线
           </el-button>
-          <el-button v-else class="header-button" @click="$router.push('/experiments')">
+          <el-button v-else-if="!isWorkbench" class="header-button" @click="$router.push('/experiments')">
             <el-icon><Plus /></el-icon>新建实验
           </el-button>
         </div>
@@ -86,13 +86,16 @@
 
 <script setup>
 import { computed, onMounted, ref } from 'vue'
+import { useRoute } from 'vue-router'
 import { useAppStore } from '@/stores/app'
 
 const drawerOpen = ref(false)
 const appStore = useAppStore()
+const route = useRoute()
 const activeProject = computed(() => appStore.activeProject)
+const isWorkbench = computed(() => route.path.startsWith('/projects'))
 
-const workspaceNotice = computed(() => ({
+const workspaceNotice = computed(() => isWorkbench.value ? { title: '真实项目工作台', detail: '等待阶段不会生成结果', sync: '运行状态来自工作台 API' } : ({
   public_web_research: { title: '公开信源研究', detail: '事实、需求与竞品先于 AI 采样', sync: '研究基线已落库' },
   reference_import: { title: '公开参考案例', detail: '保留来源，不冒充实时采样', sync: '来源已校验' },
   browser_native: { title: '真实网页校准', detail: '失败样本不计品牌未命中', sync: '原生证据已同步' },

@@ -74,6 +74,31 @@ def test_incremental_run_requires_parent_from_same_project() -> None:
     assert response.status_code == 422
 
 
+def test_incremental_preview_explains_rerun_and_reuse_scope() -> None:
+    with TestClient(app) as client:
+        project = _create_project(client)
+        parent = client.post(
+            f"/api/v1/workbench/projects/{project['id']}/runs",
+            json={
+                "run_type": "reconnaissance",
+                "input_snapshot": {"region": "中国大陆", "platforms": ["deepseek"]},
+            },
+        ).json()
+        response = client.post(
+            f"/api/v1/workbench/projects/{project['id']}/runs/impact-preview",
+            json={
+                "parent_run_id": parent["id"],
+                "input_snapshot": {"region": "中国大陆", "platforms": ["doubao"]},
+            },
+        )
+
+    assert response.status_code == 200
+    preview = response.json()
+    assert preview["affected_stages"][0] == "ai_sampling"
+    assert "prompt_planning" in preview["reusable_stages"]
+    assert preview["reasons"]
+
+
 def test_platform_challenge_checkpoint_pauses_sampling_stage() -> None:
     with TestClient(app) as client:
         project = _create_project(client)

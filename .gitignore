@@ -18,6 +18,7 @@ htmlcov/
 # Local databases and evidence
 *.db
 *.db-journal
+*.db.backup-*
 *.sqlite
 *.sqlite3
 data/evidence/
