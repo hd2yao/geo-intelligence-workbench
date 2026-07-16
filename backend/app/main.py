@@ -6,7 +6,7 @@ import asyncio
 import uuid
 
 from app.database import init_db, async_session_maker
-from app.routers import brands, questions, engines, tasks, reports, geo_core, geo_v1
+from app.routers import brands, questions, engines, tasks, reports, geo_core, geo_v1, workbench
 
 
 @asynccontextmanager
@@ -41,6 +41,7 @@ app.include_router(tasks.router)
 app.include_router(reports.router)
 app.include_router(geo_v1.router)
 app.include_router(geo_core.router)
+app.include_router(workbench.router)
 
 
 @app.middleware("http")

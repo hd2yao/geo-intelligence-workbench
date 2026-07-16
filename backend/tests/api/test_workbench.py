@@ -1,0 +1,82 @@
+from uuid import uuid4
+
+from fastapi.testclient import TestClient
+
+from app.main import app
+
+
+def _create_project(client: TestClient) -> dict:
+    response = client.post(
+        "/api/v1/workbench/projects",
+        json={"brand_name": f"测试品牌-{uuid4().hex[:8]}", "website": "https://example.com"},
+    )
+    assert response.status_code == 201
+    return response.json()
+
+
+def test_minimum_project_creation_does_not_bootstrap_demo_data() -> None:
+    with TestClient(app) as client:
+        project = _create_project(client)
+        detail = client.get(f"/api/v1/workbench/projects/{project['id']}")
+
+    assert project["brand_name"].startswith("测试品牌-")
+    assert project["website"] == "https://example.com"
+    assert project["data_source"] == "live_web_research"
+    assert project["latest_run"] is None
+    assert detail.status_code == 200
+    assert detail.json()["runs"] == []
+
+
+def test_reconnaissance_run_is_versioned_and_initializes_stages() -> None:
+    with TestClient(app) as client:
+        project = _create_project(client)
+        response = client.post(
+            f"/api/v1/workbench/projects/{project['id']}/runs",
+            json={"run_type": "reconnaissance", "input_snapshot": {"goal": "快速摸底"}},
+        )
+
+    assert response.status_code == 201
+    run = response.json()
+    assert run["version"] == 1
+    assert run["status"] == "pending"
+    assert run["input_snapshot"] == {"goal": "快速摸底"}
+    assert [stage["stage_key"] for stage in run["stages"]] == [
+        "scope_confirmation",
+        "public_research",
+        "research_synthesis",
+        "prompt_planning",
+        "ai_sampling",
+        "diagnosis",
+        "opportunity_planning",
+        "report_review",
+    ]
+
+
+def test_incremental_run_requires_parent_from_same_project() -> None:
+    with TestClient(app) as client:
+        project = _create_project(client)
+        response = client.post(
+            f"/api/v1/workbench/projects/{project['id']}/runs",
+            json={"run_type": "incremental"},
+        )
+
+    assert response.status_code == 422
+
+
+def test_platform_challenge_checkpoint_pauses_sampling_stage() -> None:
+    with TestClient(app) as client:
+        project = _create_project(client)
+        run = client.post(
+            f"/api/v1/workbench/projects/{project['id']}/runs",
+            json={"run_type": "reconnaissance"},
+        ).json()
+        response = client.post(
+            f"/api/v1/workbench/runs/{run['id']}/stages/ai_sampling/checkpoint",
+            json={"reason": "challenge_required"},
+            headers={"x-request-id": "challenge-test"},
+        )
+
+    assert response.status_code == 200
+    assert response.json()["status"] == "waiting_for_user"
+    assert response.json()["checkpoint"]["action"] == "resolve_platform_challenge"
+    assert response.json()["request_id"] == "challenge-test"

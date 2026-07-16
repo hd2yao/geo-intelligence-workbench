@@ -1,4 +1,5 @@
-from typing import Literal
+from datetime import datetime
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field, field_validator
 
@@ -35,3 +36,47 @@ class AnalysisRunCreate(BaseModel):
     run_type: RunType
     parent_run_id: int | None = Field(default=None, gt=0)
     input_snapshot: dict = Field(default_factory=dict)
+
+
+class CheckpointCreate(BaseModel):
+    reason: Literal["challenge_required", "authorization_required", "review_required"]
+
+
+class StageResponse(BaseModel):
+    id: int
+    stage_key: str
+    position: int
+    status: StageStatus
+    progress: int
+    reason: str | None = None
+    request_id: str | None = None
+
+
+class AnalysisRunResponse(BaseModel):
+    id: int
+    project_id: int
+    parent_run_id: int | None
+    version: int
+    run_type: RunType
+    status: StageStatus
+    current_stage: str | None
+    input_snapshot: dict[str, Any]
+    data_sources: list[str]
+    created_at: datetime
+    stages: list[StageResponse]
+
+
+class ProjectSummaryResponse(BaseModel):
+    id: int
+    brand_id: int
+    brand_name: str
+    website: str | None
+    region: str | None
+    language: str
+    status: str
+    data_source: Literal["live_web_research"]
+    latest_run: AnalysisRunResponse | None = None
+
+
+class ProjectDetailResponse(ProjectSummaryResponse):
+    runs: list[AnalysisRunResponse]
