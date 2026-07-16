@@ -28,6 +28,13 @@ _INVALIDATION = {
     "repetitions": "ai_sampling",
 }
 
+_STAGE_LABELS = {
+    "public_research": "公开研究",
+    "research_synthesis": "事实、需求与竞品",
+    "prompt_planning": "Prompt 规划",
+    "ai_sampling": "AI 平台采样",
+}
+
 
 def analyze_incremental_impact(before: dict, after: dict) -> IncrementalImpact:
     changed = [key for key in _INVALIDATION if before.get(key) != after.get(key)]
@@ -35,5 +42,8 @@ def analyze_incremental_impact(before: dict, after: dict) -> IncrementalImpact:
         return IncrementalImpact(affected_stages=(), reasons=())
     first_stage = min((_INVALIDATION[key] for key in changed), key=_STAGE_ORDER.index)
     start = _STAGE_ORDER.index(first_stage)
-    reasons = tuple(f"{key} 发生变化，需从 {_INVALIDATION[key]} 重新计算" for key in changed)
+    reasons = tuple(
+        f"{key} 发生变化，需从 {_STAGE_LABELS[_INVALIDATION[key]]} 重新计算"
+        for key in changed
+    )
     return IncrementalImpact(affected_stages=_STAGE_ORDER[start:], reasons=reasons)

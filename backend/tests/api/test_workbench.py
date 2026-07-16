@@ -213,3 +213,93 @@ def test_incremental_run_persists_reused_and_invalidated_stage_decisions() -> No
     decisions = {item["evidence_key"]: item for item in reuse_response.json()["items"]}
     assert decisions["public_research"]["decision"] == "reused"
     assert decisions["ai_sampling"]["decision"] == "invalidated"
+
+
+def test_project_expert_configuration_updates_without_overwriting_history() -> None:
+    with TestClient(app) as client:
+        project = _create_project(client)
+        response = client.patch(
+            f"/api/v1/workbench/projects/{project['id']}",
+            json={
+                "industry": "家用净水",
+                "competitors": ["竞品甲", "竞品乙"],
+                "source_scope": ["official", "media", "community"],
+                "platforms": ["DeepSeek"],
+            },
+        )
+
+    assert response.status_code == 200
+    detail = response.json()
+    assert detail["settings"]["competitors"] == ["竞品甲", "竞品乙"]
+    assert detail["settings"]["platforms"] == ["DeepSeek"]
+
+
+def test_prepare_reconnaissance_creates_draft_prompts_but_not_fake_research() -> None:
+    with TestClient(app) as client:
+        project = _create_project(client)
+        client.patch(
+            f"/api/v1/workbench/projects/{project['id']}",
+            json={"industry": "家用净水"},
+        )
+        run = client.post(
+            f"/api/v1/workbench/projects/{project['id']}/runs",
+            json={"run_type": "reconnaissance"},
+        ).json()
+        response = client.post(f"/api/v1/workbench/runs/{run['id']}/prepare")
+
+    assert response.status_code == 200
+    prepared = response.json()
+    assert 3 <= len(prepared["exploration_prompts"]) <= 5
+    assert prepared["selected_platform"] is None
+    by_key = {stage["stage_key"]: stage for stage in prepared["run"]["stages"]}
+    assert by_key["scope_confirmation"]["status"] == "completed"
+    assert by_key["public_research"]["status"] == "pending"
+    assert by_key["ai_sampling"]["status"] == "pending"
+
+
+def test_user_can_resume_browser_sampling_after_resolving_challenge() -> None:
+    with TestClient(app) as client:
+        project = _create_project(client)
+        run = client.post(
+            f"/api/v1/workbench/projects/{project['id']}/runs",
+            json={"run_type": "reconnaissance"},
+        ).json()
+        client.post(
+            f"/api/v1/workbench/runs/{run['id']}/stages/ai_sampling/checkpoint",
+            json={"reason": "challenge_required"},
+        )
+        response = client.post(
+            f"/api/v1/workbench/runs/{run['id']}/stages/ai_sampling/resume",
+            json={"resolution": "challenge_resolved"},
+        )
+
+    assert response.status_code == 200
+    assert response.json()["status"] == "running"
+    assert response.json()["reason"] is None
+
+
+def test_approved_real_report_completes_run_as_read_only_history() -> None:
+    with TestClient(app) as client:
+        projects = client.get("/api/v1/workbench/projects").json()["items"]
+        project = next(item for item in projects if item["brand_name"] == "蔚来")
+        parent = project["latest_run"]
+        run = client.post(
+            f"/api/v1/workbench/projects/{project['id']}/runs",
+            json={"run_type": "diagnostic", "parent_run_id": parent["id"]},
+        ).json()
+        assets = client.post("/api/v1/reference-cases/nio/bootstrap").json()
+        linked = client.post(
+            f"/api/v1/workbench/runs/{run['id']}/assets",
+            json={"experiment_id": assets["experiment_id"], "report_id": assets["report_id"]},
+        )
+        assert linked.status_code == 200
+        response = client.post(
+            f"/api/v1/workbench/runs/{run['id']}/review",
+            json={"approved": True, "note": "已核对公开案例口径"},
+        )
+
+    assert response.status_code == 200
+    reviewed = response.json()
+    assert reviewed["status"] == "completed"
+    assert reviewed["current_stage"] is None
+    assert reviewed["stages"][-1]["status"] == "completed"

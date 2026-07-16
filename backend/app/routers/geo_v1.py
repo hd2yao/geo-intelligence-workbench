@@ -126,12 +126,18 @@ async def create_nio_reference_workspace(
     db: AsyncSession = Depends(get_db),
 ):
     brand, experiment, created = await bootstrap_nio_reference_case(db)
+    report = (
+        await db.execute(
+            select(InsightReportV1).where(InsightReportV1.experiment_id == experiment.id)
+        )
+    ).scalar_one()
     if not created:
         response.status_code = status.HTTP_200_OK
     return {
         "created": created,
         "brand_id": brand.id,
         "experiment_id": experiment.id,
+        "report_id": report.id,
         "data_source": "reference_import",
         "source": {
             "repository": SOURCE_REPOSITORY,

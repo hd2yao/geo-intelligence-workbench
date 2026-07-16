@@ -8,7 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_db
 from app.models import AnalysisRun, AnalysisStage, Brand, EvidenceReuse, GEOProject
-from app.models.geo_v1 import ExperimentV1, InsightReportV1, PromptSetV1, ResearchRunV1
+from app.models.geo_v1 import ExperimentV1, InsightReportV1, PlatformConnector, PromptSetV1, ResearchRunV1
 from app.schemas.workbench import (
     AnalysisRunCreate,
     AnalysisRunResponse,
@@ -18,11 +18,16 @@ from app.schemas.workbench import (
     ProjectCreate,
     ProjectDetailResponse,
     ProjectSummaryResponse,
+    ProjectUpdate,
+    ReportReviewCreate,
     RunAssetLinkCreate,
+    StageResumeCreate,
     StageResponse,
 )
 from app.services.workbench.checkpoints import checkpoint_for_stage
 from app.services.workbench.impact_analysis import analyze_incremental_impact
+from app.services.workbench.reconnaissance import build_exploration_prompts, select_exploration_platform
+from app.services.geo_platforms import ensure_platform_catalog
 
 
 router = APIRouter(prefix="/api/v1/workbench", tags=["GEO 项目工作台"])
@@ -239,7 +244,36 @@ async def get_project(project_id: int, db: AsyncSession = Depends(get_db)):
         data_source="live_web_research",
         latest_run=runs[0] if runs else None,
         runs=runs,
+        settings=json.loads(project.settings_json),
     )
+
+
+@router.patch("/projects/{project_id}", response_model=ProjectDetailResponse)
+async def update_project(
+    project_id: int,
+    data: ProjectUpdate,
+    db: AsyncSession = Depends(get_db),
+):
+    project, brand = await _project_or_404(db, project_id)
+    provided = data.model_dump(exclude_unset=True)
+    if "website" in provided:
+        brand.website = data.website
+    if "region" in provided:
+        project.default_region = data.region
+        brand.target_regions = data.region
+    if data.language is not None:
+        project.default_language = data.language
+    if "industry" in provided:
+        brand.industry = data.industry
+    if data.target_users is not None:
+        brand.target_users = "；".join(data.target_users)
+    settings = json.loads(project.settings_json)
+    for key in ("competitors", "source_scope", "platforms", "repetitions", "target_users", "industry"):
+        if key in provided:
+            settings[key] = provided[key]
+    project.settings_json = json.dumps(settings, ensure_ascii=False)
+    await db.commit()
+    return await get_project(project_id, db)
 
 
 @router.post(
@@ -325,6 +359,66 @@ async def link_run_assets(
     await db.commit()
     await db.refresh(run)
     return await _run_response(db, run)
+
+
+@router.post("/runs/{run_id}/prepare")
+async def prepare_reconnaissance_run(
+    run_id: int,
+    db: AsyncSession = Depends(get_db),
+):
+    run = await _run_or_404(db, run_id)
+    project, brand = await _project_or_404(db, run.project_id)
+    if run.run_type != "reconnaissance":
+        raise HTTPException(status_code=409, detail="只有快速摸底运行可以执行引导式准备")
+    settings = json.loads(project.settings_json)
+    prompts = build_exploration_prompts(
+        brand.name,
+        industry=settings.get("industry") or brand.industry,
+    )
+    await ensure_platform_catalog(db)
+    connector_result = await db.execute(
+        select(PlatformConnector).where(PlatformConnector.connector_type == "native_search")
+    )
+    requested = set(settings.get("platforms") or [])
+    candidates = []
+    for connector in connector_result.scalars().all():
+        if requested and connector.name not in requested:
+            continue
+        metadata = json.loads(connector.capabilities or "{}")
+        candidates.append(
+            {
+                "name": connector.name,
+                "status": connector.status,
+                "authorized": connector.status == "ready",
+                "preflight": "passed" if connector.status == "ready" else connector.status,
+                "weight": metadata.get("default_weight", 0),
+            }
+        )
+    platform = select_exploration_platform(candidates)
+    snapshot = json.loads(run.input_snapshot)
+    snapshot.update(
+        {
+            "exploration_prompts": prompts,
+            "selected_platform": platform.name if platform else None,
+            "platform_selection_reason": platform.reason
+            if platform
+            else "没有同时满足授权和预检通过条件的平台，采样保持等待。",
+        }
+    )
+    run.input_snapshot = json.dumps(snapshot, ensure_ascii=False)
+    run.status = "running"
+    run.current_stage = "public_research"
+    run.started_at = run.started_at or datetime.now(UTC).replace(tzinfo=None)
+    stages = await _stages_by_key(db, run.id)
+    _complete_stage(stages["scope_confirmation"], [f"project:{project.id}"])
+    await db.commit()
+    await db.refresh(run)
+    return {
+        "exploration_prompts": prompts,
+        "selected_platform": platform.name if platform else None,
+        "platform_selection_reason": snapshot["platform_selection_reason"],
+        "run": await _run_response(db, run),
+    }
 
 
 @router.post(
@@ -463,3 +557,65 @@ async def create_checkpoint(
             "can_auto_resume": checkpoint.can_auto_resume,
         },
     }
+
+
+@router.post("/runs/{run_id}/stages/{stage_key}/resume")
+async def resume_stage(
+    run_id: int,
+    stage_key: str,
+    data: StageResumeCreate,
+    db: AsyncSession = Depends(get_db),
+):
+    result = await db.execute(
+        select(AnalysisStage).where(
+            AnalysisStage.analysis_run_id == run_id,
+            AnalysisStage.stage_key == stage_key,
+        )
+    )
+    stage = result.scalar_one_or_none()
+    if stage is None:
+        raise HTTPException(status_code=404, detail="运行阶段不存在")
+    if stage.status not in {"waiting_for_user", "blocked", "failed"}:
+        raise HTTPException(status_code=409, detail="当前阶段不处于可恢复状态")
+    expected = {
+        "challenge_required": "challenge_resolved",
+        "authorization_required": "authorization_completed",
+        "review_required": "review_completed",
+    }.get(stage.reason)
+    if expected != data.resolution:
+        raise HTTPException(status_code=422, detail="恢复动作与等待原因不匹配")
+    stage.status = "running"
+    stage.reason = None
+    stage.started_at = stage.started_at or datetime.now(UTC).replace(tzinfo=None)
+    run = await _run_or_404(db, run_id)
+    run.status = "running"
+    run.current_stage = stage.stage_key
+    await db.commit()
+    return {"stage_key": stage.stage_key, "status": stage.status, "reason": stage.reason}
+
+
+@router.post("/runs/{run_id}/review", response_model=AnalysisRunResponse)
+async def review_run_report(
+    run_id: int,
+    data: ReportReviewCreate,
+    db: AsyncSession = Depends(get_db),
+):
+    run = await _run_or_404(db, run_id)
+    stages = await _stages_by_key(db, run_id)
+    if stages["diagnosis"].status not in {"completed", "skipped"}:
+        raise HTTPException(status_code=409, detail="诊断尚未完成，不能审核报告")
+    review = stages["report_review"]
+    if data.approved:
+        _complete_stage(review, stages["diagnosis"].output_refs and json.loads(stages["diagnosis"].output_refs) or [])
+        run.status = "completed"
+        run.current_stage = None
+        run.completed_at = datetime.now(UTC).replace(tzinfo=None)
+    else:
+        review.status = "waiting_for_user"
+        review.reason = "review_required"
+        run.status = "waiting_for_user"
+        run.current_stage = "report_review"
+    review.input_refs = json.dumps([f"review_note:{data.note or 'none'}"], ensure_ascii=False)
+    await db.commit()
+    await db.refresh(run)
+    return await _run_response(db, run)

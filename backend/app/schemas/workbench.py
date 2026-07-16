@@ -32,6 +32,18 @@ class ProjectCreate(BaseModel):
         return normalized
 
 
+class ProjectUpdate(BaseModel):
+    website: str | None = Field(default=None, max_length=500)
+    region: str | None = Field(default=None, max_length=120)
+    language: str | None = Field(default=None, max_length=40)
+    industry: str | None = Field(default=None, max_length=200)
+    target_users: list[str] | None = None
+    competitors: list[str] | None = None
+    source_scope: list[str] | None = None
+    platforms: list[str] | None = None
+    repetitions: int | None = Field(default=None, ge=1, le=10)
+
+
 class AnalysisRunCreate(BaseModel):
     run_type: RunType
     parent_run_id: int | None = Field(default=None, gt=0)
@@ -68,6 +80,15 @@ class RunAssetLinkCreate(BaseModel):
 
 class CheckpointCreate(BaseModel):
     reason: Literal["challenge_required", "authorization_required", "review_required"]
+
+
+class StageResumeCreate(BaseModel):
+    resolution: Literal["challenge_resolved", "authorization_completed", "review_completed"]
+
+
+class ReportReviewCreate(BaseModel):
+    approved: bool
+    note: str | None = Field(default=None, max_length=1000)
 
 
 class StageResponse(BaseModel):
@@ -110,3 +131,4 @@ class ProjectSummaryResponse(BaseModel):
 
 class ProjectDetailResponse(ProjectSummaryResponse):
     runs: list[AnalysisRunResponse]
+    settings: dict[str, Any] = Field(default_factory=dict)
