@@ -1,0 +1,56 @@
+{
+  "provenance": {
+    "source": "本项目通用性回归样例",
+    "license": "project-test-fixture"
+  },
+  "brand": {
+    "name": "澄澈净水",
+    "aliases": ["ClearSpring"],
+    "website": "https://clearspring.example",
+    "market": "中国大陆",
+    "language": "zh-CN",
+    "products": ["厨下净水器"],
+    "personas": ["关注饮水安全的家庭"],
+    "goals": ["验证通用诊断链"]
+  },
+  "competitors": [],
+  "captures": [
+    {
+      "sample_key": "water-q01-r01",
+      "prompt_key": "water-q01",
+      "prompt": "适合家庭使用的厨下净水器怎么选？",
+      "platform": "DeepSeek",
+      "data_source": "manual_import",
+      "repetition": 1,
+      "status": "valid",
+      "raw_answer": "澄澈净水 CS1 采用 RO 反渗透过滤，额定净水量为 4000 升-\n1。",
+      "search_requested": true,
+      "search_observed": true,
+      "citations": [
+        {
+          "title": "CS1 产品规格",
+          "url": "https://clearspring.example/products/cs1",
+          "visible_snippet": "澄澈净水 CS1 采用 RO 反渗透过滤，额定净水量 4000 升。",
+          "order": 1
+        }
+      ]
+    }
+  ],
+  "source_documents": [
+    {
+      "page_id": "page-clearspring-cs1",
+      "url": "https://clearspring.example/products/cs1",
+      "canonical_url": "https://clearspring.example/products/cs1",
+      "domain": "clearspring.example",
+      "publisher": "澄澈净水",
+      "title": "CS1 产品规格",
+      "source_type": "official",
+      "brand_owned": true,
+      "authority_tier": "primary",
+      "access_status": "reachable",
+      "evidence_scope": "full_text",
+      "content_text": "澄澈净水 CS1 采用 RO 反渗透过滤，额定净水量为 4000 升。",
+      "fetch_method": "manual_import"
+    }
+  ]
+}

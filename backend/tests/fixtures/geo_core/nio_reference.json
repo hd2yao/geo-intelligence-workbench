@@ -1,0 +1,28 @@
+{
+  "brand": {
+    "name": "蔚来",
+    "aliases": ["NIO", "蔚来汽车"],
+    "website": "https://www.nio.cn/",
+    "market": "中国大陆",
+    "language": "zh-CN",
+    "products": ["智能电动汽车", "换电服务"],
+    "personas": ["关注高端纯电与补能效率的消费者"],
+    "goals": ["测量新能源汽车推荐可见性"]
+  },
+  "sources": [
+    {
+      "source_id": "src-nio-reference",
+      "source_type": "reference",
+      "url": "https://github.com/yaojingang/yao-geo-skills/tree/main/skills/yao-deepseek-crawler/examples/nio-nev-deepseek-20260620",
+      "title": "yao-geo-skills 蔚来 DeepSeek 公开案例",
+      "evidence_excerpt": "4 个问题，每题 5 次，共 20 个有效样本。",
+      "status": "reachable"
+    }
+  ],
+  "expected_metrics": {
+    "valid_samples": 20,
+    "mention_rate": 95.0,
+    "top5_rate": 85.0,
+    "top3_rate": 40.0
+  }
+}

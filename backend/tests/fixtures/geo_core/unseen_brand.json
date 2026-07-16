@@ -1,0 +1,30 @@
+{
+  "brand": {
+    "name": "澄明净水",
+    "aliases": ["澄明"],
+    "website": "https://example.com/chengming-water",
+    "market": "中国大陆",
+    "language": "zh-CN",
+    "products": ["家庭全屋净水系统", "厨下净水器"],
+    "personas": ["有儿童的城市家庭", "关注饮水安全的改善型家庭"],
+    "goals": ["进入家庭净水方案推荐", "建立滤芯成本与水质证据"]
+  },
+  "sources": [
+    {
+      "source_id": "src-own-001",
+      "source_type": "own",
+      "url": "https://example.com/chengming-water/products",
+      "title": "澄明净水产品资料（测试夹具）",
+      "evidence_excerpt": "提供家庭全屋净水系统与厨下净水器。",
+      "status": "reachable"
+    },
+    {
+      "source_id": "src-community-001",
+      "source_type": "community",
+      "url": "https://example.net/water-filter-discussion",
+      "title": "家庭净水选择讨论（测试夹具）",
+      "evidence_excerpt": "用户主要关注水质、滤芯成本、安装空间和售后。",
+      "status": "reachable"
+    }
+  ]
+}
