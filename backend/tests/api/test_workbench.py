@@ -27,6 +27,17 @@ def test_minimum_project_creation_does_not_bootstrap_demo_data() -> None:
     assert detail.json()["runs"] == []
 
 
+def test_project_list_only_returns_explicit_workbench_projects() -> None:
+    with TestClient(app) as client:
+        project = _create_project(client)
+        response = client.get("/api/v1/workbench/projects")
+
+    assert response.status_code == 200
+    items = response.json()["items"]
+    assert any(item["id"] == project["id"] for item in items)
+    assert all(item["data_source"] == "live_web_research" for item in items)
+
+
 def test_reconnaissance_run_is_versioned_and_initializes_stages() -> None:
     with TestClient(app) as client:
         project = _create_project(client)

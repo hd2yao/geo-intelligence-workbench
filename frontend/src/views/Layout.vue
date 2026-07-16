@@ -100,6 +100,7 @@ const workspaceNotice = computed(() => ({
 }[activeProject.value?.data_source] || { title: '本地研究工作区', detail: '按数据来源分别计算', sync: '数据已同步' }))
 
 const primaryNav = computed(() => [
+  { path: '/projects', label: '品牌项目', icon: 'FolderOpened' },
   { path: '/dashboard', label: '洞察总览', icon: 'DataAnalysis' },
   { path: '/workspace', label: '品牌工作区', icon: 'OfficeBuilding' },
   { path: '/prompts', label: '检索问题库', icon: 'ChatLineSquare', badge: activeProject.value?.prompt_count || null },

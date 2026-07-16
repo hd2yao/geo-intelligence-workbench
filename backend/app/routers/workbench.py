@@ -103,6 +103,38 @@ async def create_project(data: ProjectCreate, db: AsyncSession = Depends(get_db)
     )
 
 
+@router.get("/projects")
+async def list_projects(db: AsyncSession = Depends(get_db)):
+    result = await db.execute(
+        select(GEOProject, Brand)
+        .join(Brand, Brand.id == GEOProject.brand_id)
+        .order_by(GEOProject.updated_at.desc())
+    )
+    items = []
+    for project, brand in result.all():
+        latest_result = await db.execute(
+            select(AnalysisRun)
+            .where(AnalysisRun.project_id == project.id)
+            .order_by(AnalysisRun.version.desc())
+            .limit(1)
+        )
+        latest = latest_result.scalar_one_or_none()
+        items.append(
+            ProjectSummaryResponse(
+                id=project.id,
+                brand_id=brand.id,
+                brand_name=brand.name,
+                website=brand.website,
+                region=project.default_region,
+                language=project.default_language,
+                status=project.status,
+                data_source="live_web_research",
+                latest_run=await _run_response(db, latest) if latest else None,
+            )
+        )
+    return {"items": items}
+
+
 @router.get("/projects/{project_id}", response_model=ProjectDetailResponse)
 async def get_project(project_id: int, db: AsyncSession = Depends(get_db)):
     project, brand = await _project_or_404(db, project_id)

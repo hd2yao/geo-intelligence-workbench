@@ -1,0 +1,9 @@
+import request from './index'
+
+export const workbenchApi = {
+  projects: () => request.get('/v1/workbench/projects'),
+  createProject: payload => request.post('/v1/workbench/projects', payload),
+  project: projectId => request.get(`/v1/workbench/projects/${projectId}`),
+  createRun: (projectId, payload) => request.post(`/v1/workbench/projects/${projectId}/runs`, payload),
+  checkpoint: (runId, stageKey, payload) => request.post(`/v1/workbench/runs/${runId}/stages/${stageKey}/checkpoint`, payload)
+}

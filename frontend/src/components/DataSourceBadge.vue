@@ -15,6 +15,7 @@ const labels = {
   manual: '手工导入',
   reference_import: '公开参考数据',
   public_web_research: '公开信源研究',
+  live_web_research: '本次真实联网研究',
   research_snapshot: '研究快照'
 }
 </script>

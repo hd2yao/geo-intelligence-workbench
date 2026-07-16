@@ -12,6 +12,9 @@ const routes = [
     component: () => import('@/views/Layout.vue'),
     redirect: '/dashboard',
     children: [
+      { path: 'projects', name: 'Projects', component: () => import('@/views/ProjectList.vue'), meta: { title: '品牌项目' } },
+      { path: 'projects/create', name: 'ProjectCreate', component: () => import('@/views/ProjectCreate.vue'), meta: { title: '新建品牌项目' } },
+      { path: 'projects/:projectId/runs/:runId', name: 'AnalysisRun', component: () => import('@/views/AnalysisRun.vue'), meta: { title: '分析运行' } },
       {
         path: 'dashboard',
         name: 'Dashboard',
