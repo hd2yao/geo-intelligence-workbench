@@ -1,0 +1,4 @@
+interface:
+  display_name: "GEO 搜索意图出题"
+  short_description: "根据业务资料、用户评论与客户反馈设计可讨论、可确认的GEO核心探索题与品牌评估题"
+  default_prompt: "使用 $geo-question-design，根据本项目完整业务资料设计核心搜索意图候选，并保留客户确认说明与逐题审阅。"

@@ -1,0 +1,4 @@
+interface:
+  display_name: "GEO 抖音图文"
+  short_description: "从业务问题制作抖音单图和多图轮播，复盘已发布作品并审校图文"
+  default_prompt: "请使用 $geo-douyin-image-post，根据我的资料做一组抖音图文，给出逐图文字、实际图片、发布配文和话题。"
